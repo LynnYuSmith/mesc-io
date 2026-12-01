@@ -2,13 +2,11 @@
 
 ## Unreleased
 
-- Viewer, **fix — ROI masks were half a pixel off**: a pixel is now inside an ROI when its CENTRE is
-  (column + 0.5, row + 0.5), as the viewer draws the picture and the ROIs and as ImageJ and the pipeline read the
-  same points. The mask used to test the pixel's corner (column, row), which put every mask half a pixel up and to
-  the left of the outline on screen — on an 8-px disc one or two edge pixels traded places, on a small patch up to
-  ~16 % of its pixels. Traces and CSVs of existing ROIs change slightly; the stored points do not. The hover disc
-  (`/api/trace`) is now centred on the exact click, not on the truncated pixel. `tests/test_viewer_geometry.py`
-  pins the convention.
+- Viewer, ROI masks: a pixel stays inside an ROI when its corner point (column, row) is — as the pipeline's masks
+  (`skimage.draw.polygon`) have always been. A short-lived change (same day, never released) tested the pixel centre
+  instead, to match ImageJ's display; it put mesc-io's masks half a pixel off every master's ROIs (IoU 0.62 on 200
+  boutons of a real master) and broke the report → mesc-io dF/F reproduction. Reverted; agreement with the pipeline
+  is what the numbers need.
 - Viewer: **Import ROIs** (in the ROIs menu, beside Export) — an ImageJ set (`.zip`) or a single `.roi` is ADDED to
   the unit's ROIs; a name already there gets a suffix (`roi1_2`), so nothing drawn is overwritten. Server route
   `POST /api/rois/import?unit=` with the file's bytes; `rois_from_imagej(bytes)` in `mesc_io.viewer`. Polygons,

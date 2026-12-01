@@ -45,7 +45,7 @@ def test_polygon_matches_matplotlib_on_random_shapes():
         pts = rng.uniform(0, min(h, w), (rng.randint(3, 9), 2))
         yy, xx = np.mgrid[0:h, 0:w]
         ref = MPath(pts).contains_points(
-            np.column_stack([xx.ravel() + 0.5, yy.ravel() + 0.5])).reshape(h, w)   # pixel centres
+            np.column_stack([xx.ravel(), yy.ravel()])).reshape(h, w)
         assert np.array_equal(_in_polygon(pts, h, w), ref), f"polygon {k} differs"
 
 
@@ -65,13 +65,16 @@ def test_a_degenerate_polygon_does_not_crash():
     assert not mask.any()
 
 
-def test_a_pixel_is_inside_when_its_centre_is():
-    """Pixel (row, col) covers [col, col+1] × [row, row+1] — as the viewer draws it, and as ImageJ and
-    the pipeline read ROI points. A square on pixel edges holds exactly the pixels it covers; until
-    1.12.2026 the test point was the pixel's corner and every mask sat half a pixel up-left."""
-    mask = _in_polygon(np.array([[2.0, 2.0], [7.0, 2.0], [7.0, 6.0], [2.0, 6.0]]), 10, 10)
-    want = np.zeros((10, 10), bool)
-    want[2:6, 2:7] = True
-    assert np.array_equal(mask, want)
-    one = _in_polygon(np.array([[3.0, 4.0], [4.0, 4.0], [4.0, 5.0], [3.0, 5.0]]), 10, 10)
-    assert np.argwhere(one).tolist() == [[4, 3]], "the unit square at x 3..4, y 4..5 is pixel row 4, column 3"
+def test_masks_are_the_pipelines_masks():
+    """mesc-io's ROI mask must be the pipeline's (skimage.draw.polygon on the same points): traces of report ROIs and
+    the sheets' dF/F reproduce the master only then. A same-day change to pixel-centre sampling (1.12.2026) broke
+    this — IoU 0.62 on real boutons — and was reverted; this pins it."""
+    polygon = pytest.importorskip("skimage.draw", reason="skimage is the pipeline's rasteriser, the reference here").polygon
+    rng = np.random.RandomState(2)
+    for k in range(60):
+        c = rng.uniform(5, 35, 2); r = rng.uniform(1.5, 6)
+        a = np.sort(rng.uniform(0, 2 * np.pi, rng.randint(5, 25)))
+        pts = c + (r * rng.uniform(0.7, 1.0, a.size))[:, None] * np.c_[np.cos(a), np.sin(a)]
+        ref = np.zeros((40, 40), bool); rr, cc = polygon(pts[:, 1], pts[:, 0], (40, 40)); ref[rr, cc] = True
+        got = _in_polygon(pts, 40, 40)
+        assert (got != ref).sum() <= 1, f"polygon {k}: {(got != ref).sum()} pixels differ from the pipeline's mask"

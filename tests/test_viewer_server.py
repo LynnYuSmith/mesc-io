@@ -797,10 +797,8 @@ def test_import_adds_and_never_overwrites_a_name(two_unit_server):
 def test_a_composite_roi_keeps_its_hole_and_its_second_piece(two_unit_server):
     """A patch of neuropil with a soma cut out, plus a separate piece — as Fiji writes it."""
     s = two_unit_server
-    mc = np.array([0, 1, 1, 1, 7, 1, 1, 7, 7, 1, 1, 7, 4,           # outer square
-                   0, 3, 3, 1, 3, 5, 1, 5, 5, 1, 5, 3, 4,           # hole (the soma)
-                   0, 8, 1, 1, 9, 1, 1, 9, 3, 1, 8, 3, 4],          # second piece
-                  np.float32)
+    # rings on half-pixel lines, so every pixel is clearly in or out whichever point of it is tested
+    mc = _COMPOSITE_MC
     comp = roifile.ImagejRoi(roitype=roifile.ROI_TYPE.RECT, left=1, top=1, right=9, bottom=7,
                              multi_coordinates=mc, shape_roi_size=len(mc), version=228)
     comp.name = "site"
@@ -810,9 +808,10 @@ def test_a_composite_roi_keeps_its_hole_and_its_second_piece(two_unit_server):
     assert (viewer_mod._mask_of(roi, 10, 10) == _COMPOSITE_WANT).all()
 
 
-_COMPOSITE_MC = np.array([0, 1, 1, 1, 7, 1, 1, 7, 7, 1, 1, 7, 4,
-                          0, 3, 3, 1, 3, 5, 1, 5, 5, 1, 5, 3, 4,
-                          0, 8, 1, 1, 9, 1, 1, 9, 3, 1, 8, 3, 4], np.float32)
+_COMPOSITE_MC = np.array([0, .5, .5, 1, 6.5, .5, 1, 6.5, 6.5, 1, .5, 6.5, 4,          # outer: pixels 1..6
+                          0, 2.5, 2.5, 1, 2.5, 4.5, 1, 4.5, 4.5, 1, 4.5, 2.5, 4,    # hole (the soma): 3..4
+                          0, 7.5, .5, 1, 8.5, .5, 1, 8.5, 2.5, 1, 7.5, 2.5, 4],     # second piece: x 8, y 1..2
+                         np.float32)
 _COMPOSITE_WANT = np.zeros((10, 10), bool)
 _COMPOSITE_WANT[1:7, 1:7] = True; _COMPOSITE_WANT[3:5, 3:5] = False; _COMPOSITE_WANT[1:3, 8:9] = True
 
@@ -825,7 +824,7 @@ def test_the_joined_polygon_fills_the_same_under_nonzero_winding():
                              multi_coordinates=_COMPOSITE_MC, shape_roi_size=len(_COMPOSITE_MC), version=228)
     pts = viewer_mod.join_rings(comp.coordinates(multi=True))
     yy, xx = np.mgrid[0:10, 0:10]
-    nz = MPath(pts).contains_points(np.c_[xx.ravel() + 0.5, yy.ravel() + 0.5]).reshape(10, 10)
+    nz = MPath(pts).contains_points(np.c_[xx.ravel(), yy.ravel()]).reshape(10, 10)
     assert (nz == _COMPOSITE_WANT).all()
 
 

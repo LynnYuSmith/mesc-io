@@ -45,6 +45,9 @@
       pixel: (unitPath, ch, query) => json(`/api/pixel/${unitPath}/${ch}?${query}`),
       rois: (unitPath) => json(`/api/rois?unit=${encodeURIComponent(unitPath)}`),
       putRois: (unitPath, rois) => send("PUT", "/api/rois", { unit: unitPath, rois }),
+      // an ImageJ set (.zip) or one .roi, ADDED to the unit's ROIs; body = the file's bytes
+      importRois: (unitPath, bytes) => fetch(url(`/api/rois/import?unit=${encodeURIComponent(unitPath)}`),
+        { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes }),
       traces: (unitPath, ch, query) => json(`/api/traces/${unitPath}/${ch}` + (query ? `?${query}` : "")),
       send,
     };

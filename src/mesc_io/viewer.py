@@ -50,6 +50,9 @@ Endpoints:
     GET  /api/export/rois.json              → every unit's ROI set, as stored
     GET  /api/export/rois.zip?unit=         → that unit's ROIs as an ImageJ set, openable in Fiji
                                               and by our own pipeline, which reads exactly this format
+    POST /api/rois/import?unit=             → an ImageJ set (.zip) or one .roi ADDED to that unit's
+                                              ROIs   <- the file's bytes; composite ROIs (holes,
+                                              pieces) become one polygon with zero-width slits
 
 ROIs belong to a UNIT. The field moves between areas and even between repeats of one area,
 so a set drawn on MUnit_3 says nothing about MUnit_7; the store is keyed by unit path. A file
@@ -233,6 +236,98 @@ def _mask_of(roi: dict, h: int, w: int) -> np.ndarray:
             mask[yi, xi] = True
     return mask
 
+
+
+# -- ImageJ import: the other half of /api/export/rois.zip --------------------------------
+_SLIT = np.array([0.2137, 0.1379])     # not a simple fraction: no keyhole slit runs through pixel centres
+
+
+def _signed_area2(p: np.ndarray) -> float:
+    x, y = p[:, 0], p[:, 1]
+    return float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+
+def _point_in(pt, poly: np.ndarray) -> bool:
+    x, y = pt
+    xs, ys = poly[:, 0], poly[:, 1]
+    xj, yj = np.roll(xs, 1), np.roll(ys, 1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        c = ((ys > y) != (yj > y)) & (x < (xj - xs) * (y - ys) / np.where(yj != ys, yj - ys, np.nan) + xs)
+    return bool(np.count_nonzero(c) % 2)
+
+
+def join_rings(rings) -> np.ndarray:
+    """Several closed rings (a composite ImageJ ROI: separate pieces, holes) → ONE polygon.
+
+    The store holds one polygon per ROI, and a composite ROI's holes matter — a soma cut out of
+    a patch of neuropil must stay cut out. So the rings are joined by zero-width "keyhole" slits:
+    outer rings one way round, holes the other, each ring reached by an out-and-back slit. Even-odd
+    fill (this viewer, ImageJ) and nonzero winding (matplotlib, the pipeline) then give the same
+    pixels. A ring's nesting depth says whether it is a hole (odd) or a piece (even)."""
+    rs = [np.asarray(r, float) for r in rings if len(r) >= 3]
+    rs = [r[:-1] if np.allclose(r[0], r[-1]) else r for r in rs]
+    if not rs:
+        return np.empty((0, 2))
+    fixed = []
+    for i, r in enumerate(rs):
+        depth = sum(_point_in(r[0], o) for j, o in enumerate(rs) if j != i)
+        if (_signed_area2(r) > 0) != (depth % 2 == 0):
+            r = r[::-1]
+        fixed.append((depth, -abs(_signed_area2(r)), r))
+    fixed.sort(key=lambda t: (t[0], t[1]))
+    P = fixed[0][2]
+    for _, _, Q in fixed[1:]:
+        d = np.hypot(P[:, None, 0] - Q[None, :, 0], P[:, None, 1] - Q[None, :, 1])
+        i, j = np.unravel_index(d.argmin(), d.shape)
+        Qr = np.roll(Q, -j, axis=0)
+        P = np.vstack([P[:i + 1], P[i:i + 1] + _SLIT, Qr[:1] + _SLIT, Qr, Qr[:1],
+                       Qr[:1] + _SLIT, P[i:i + 1] + _SLIT, P[i:]])
+    return P
+
+
+def rois_from_imagej(data: bytes):
+    """The ROIs in an ImageJ `.zip` set or a single `.roi`, as this viewer stores them.
+
+    Returns ``(rois, skipped)``: rois are ``{"name", "points"}`` in frame pixels (x = column,
+    y = row — the same coordinates the export writes, so export → import is the identity);
+    skipped is ``[{"name", "why"}]`` for what cannot be an area (points, lines, empty shapes)."""
+    try:
+        import roifile
+    except ImportError as exc:
+        raise ValueError("the ImageJ import needs roifile — pip install mesc-io[imagej]") from exc
+    import zipfile
+    items = []
+    if zipfile.is_zipfile(io.BytesIO(data)):
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            for nm in zf.namelist():
+                if nm.lower().endswith(".roi"):
+                    items.append((Path(nm).stem, zf.read(nm)))
+        if not items:
+            raise ValueError("the zip holds no .roi files")
+    else:
+        items.append((None, data))
+    rois, skipped = [], []
+    for stem, b in items:
+        try:
+            ij = roifile.ImagejRoi.frombytes(b)
+        except Exception as exc:                             # noqa: BLE001
+            raise ValueError(f"{stem or 'the file'} is not an ImageJ ROI ({exc})") from exc
+        name = ij.name or stem or f"roi{len(rois) + 1}"
+        if ij.roitype in (roifile.ROI_TYPE.POINT, roifile.ROI_TYPE.LINE, roifile.ROI_TYPE.POLYLINE,
+                          roifile.ROI_TYPE.FREELINE, roifile.ROI_TYPE.ANGLE, roifile.ROI_TYPE.NOROI) and not ij.composite:
+            skipped.append({"name": name, "why": f"{ij.roitype.name.lower()}, not an area"})
+            continue
+        if ij.composite:
+            pts = join_rings(ij.coordinates(multi=True))
+        else:
+            pts = np.asarray(ij.coordinates(), float)
+            if len(pts) > 3 and np.allclose(pts[0], pts[-1]):
+                pts = pts[:-1]
+        if len(pts) < 3 or not np.all(np.isfinite(pts)):
+            skipped.append({"name": name, "why": "fewer than three points"})
+            continue
+        rois.append({"name": str(name), "points": [[float(x), float(y)] for x, y in pts]})
+    return rois, skipped
 
 def _mask_means(f, unit: str, ch: int, masks, block: int = 200) -> np.ndarray:
     """The mean of every mask in every frame, in reader units — ``(n_masks, n_frames)``.
@@ -553,6 +648,9 @@ class _Handler(BaseHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length", 0))
                 payload = json.loads(self.rfile.read(n) or b"{}")
                 return self._json(self._mosaic(route[2], payload if isinstance(payload, dict) else {}))
+            if route == ["api", "rois", "import"]:
+                return self._import_imagej((parse_qs(url.query).get("unit") or [""])[0],
+                                           self.rfile.read(int(self.headers.get("Content-Length", 0))))
             if route != ["api", "rois", "copy"]:
                 return self._json({"error": "no route"}, 404)
             n = int(self.headers.get("Content-Length", 0))
@@ -783,6 +881,29 @@ class _Handler(BaseHTTPRequestHandler):
             lines.append(",".join(row))
         name = f"{self.mesc_path.stem}_{unit.replace('/', '_')}_ch{ch}_traces.csv"
         self._download(("\n".join(lines) + "\n").encode(), "text/csv", name)
+
+    def _import_imagej(self, unit: str, data: bytes):
+        """An ImageJ set ADDED to one unit's ROIs (Clear all first to replace). A name already on
+        the unit gets a suffix, so nothing drawn here is overwritten by an import."""
+        if not unit:
+            raise ValueError("say which unit: /api/rois/import?unit=MSession_0/MUnit_3")
+        if not data:
+            raise ValueError("no file in the request")
+        rois, skipped = rois_from_imagej(data)
+        with self._store_lock:
+            store = self._load_store()
+            store.pop("_legacy", None)
+            have = store.get(unit, [])
+            taken = {r.get("name") for r in have}
+            for r in rois:
+                base, k = r["name"], 2
+                while r["name"] in taken:
+                    r["name"] = f"{base}_{k}"; k += 1
+                taken.add(r["name"])
+            store[unit] = have + rois
+            self._save_store(store)
+        self._json({"unit": unit, "imported": len(rois), "skipped": skipped, "total": len(have) + len(rois),
+                    "path": str(self.rois_path)})
 
     def _export_imagej(self, unit: str):
         """One unit's ROI set as an ImageJ `.zip` — the format Fiji opens and our own pipeline

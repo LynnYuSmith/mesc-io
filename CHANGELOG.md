@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Viewer: **Import ROIs** (in the ROIs menu, beside Export) — an ImageJ set (`.zip`) or a single `.roi` is ADDED to
+  the unit's ROIs; a name already there gets a suffix (`roi1_2`), so nothing drawn is overwritten. Server route
+  `POST /api/rois/import?unit=` with the file's bytes; `rois_from_imagej(bytes)` in `mesc_io.viewer`. Polygons,
+  freehand, traced, rectangles and ovals come in as polygons; points and lines are skipped with the reason. A
+  composite ROI (pieces, holes — a patch of neuropil with a soma cut out) becomes ONE polygon joined by zero-width
+  slits, so this viewer (even-odd) and matplotlib / the pipeline (nonzero winding) fill the same pixels; Fiji's own
+  readers would otherwise keep only the largest ring. Export → import is the identity (coordinates as stored).
+- Known, not changed here: the viewer's masks test a pixel at (column, row), ImageJ and the pipeline at its centre
+  (column + 0.5, row + 0.5) — half a pixel apart, as the export has always been.
+
 ## 0.7.2 — 2026-11-17
 
 The laser's attenuator ("Im %") beside the Pockels and PMT settings; a file copied mid-recording still opens; TIFF

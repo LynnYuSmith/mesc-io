@@ -124,8 +124,11 @@ def _in_polygon(pts: np.ndarray, h: int, w: int) -> np.ndarray:
     ``tests/test_viewer_geometry.py``.
     """
     yy, xx = np.mgrid[0:h, 0:w]
-    x = xx.astype(float)
-    y = yy.astype(float)
+    # a pixel is tested at its CENTRE: pixel (row, col) covers [col, col+1] × [row, row+1], as the
+    # viewer draws it and ROIs are clicked, and as ImageJ and the pipeline read the same points.
+    # Testing at (col, row) put every mask half a pixel up-left of the drawn ROI (fixed 1.12.2026).
+    x = xx + 0.5
+    y = yy + 0.5
     inside = np.zeros((h, w), dtype=bool)
     x0, y0 = pts[-1]
     for x1, y1 in pts:
@@ -202,8 +205,8 @@ def _in_polygon_box(pts: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> np.n
     """``_in_polygon`` over the pixels ``[y0:y1, x0:x1]`` only — the same arithmetic on the same
     absolute pixel coordinates, so the answer for every pixel is the one the full frame gives."""
     yy, xx = np.mgrid[y0:y1, x0:x1]
-    x = xx.astype(float)
-    y = yy.astype(float)
+    x = xx + 0.5                            # pixel centres, as _in_polygon
+    y = yy + 0.5
     inside = np.zeros(x.shape, dtype=bool)
     ax, ay = pts[-1]
     for bx, by in pts:
@@ -231,7 +234,7 @@ def _mask_of(roi: dict, h: int, w: int) -> np.ndarray:
         mask[y0:y1, x0:x1] = _in_polygon_box(pts, x0, y0, x1, y1)
     if not mask.any():                      # a shape thinner than a pixel still has a centre
         cx, cy = pts[:, 0].mean(), pts[:, 1].mean()
-        yi, xi = int(round(cy)), int(round(cx))
+        yi, xi = int(np.floor(cy)), int(np.floor(cx))   # the pixel the centre falls in
         if 0 <= yi < h and 0 <= xi < w:
             mask[yi, xi] = True
     return mask
@@ -1317,12 +1320,12 @@ class _Handler(BaseHTTPRequestHandler):
         Streamed unit by unit rather than read whole: a recording is gigabytes and this has to
         answer while someone is still looking at the screen.
         """
-        x, y = int(float(q["x"][0])), int(float(q["y"][0]))
-        r = int(float(q.get("r", ["3"])[0]))
+        x, y = float(q["x"][0]), float(q["y"][0])        # where it was clicked, sub-pixel
+        r = float(q.get("r", ["3"])[0])
         with self._file() as f:
             u = f.unit(unit)
             yy, xx = np.mgrid[0:u.height, 0:u.width]
-            mask = (yy - y) ** 2 + (xx - x) ** 2 <= r * r
+            mask = (yy + 0.5 - y) ** 2 + (xx + 0.5 - x) ** 2 <= r * r      # pixel centres within r
             if not mask.any():
                 raise ValueError(f"({x}, {y}) is outside the {u.width}x{u.height} field")
             trace = _mask_means(f, unit, ch, [mask])[0]

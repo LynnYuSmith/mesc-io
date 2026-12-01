@@ -9,8 +9,6 @@
   composite ROI (pieces, holes — a patch of neuropil with a soma cut out) becomes ONE polygon joined by zero-width
   slits, so this viewer (even-odd) and matplotlib / the pipeline (nonzero winding) fill the same pixels; Fiji's own
   readers would otherwise keep only the largest ring. Export → import is the identity (coordinates as stored).
-- Known, not changed here: the viewer's masks test a pixel at (column, row), ImageJ and the pipeline at its centre
-  (column + 0.5, row + 0.5) — half a pixel apart, as the export has always been.
 
 ## 0.7.2 — 2026-11-17
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Viewer, **Stack traces scroll like a list**: the trace panel's scrollbar is always drawn (12 px, brighter on
+  hover, its thumb drags; the wheel over it scrolls) instead of a macOS overlay bar that showed only while
+  scrolling — and the canvas took every wheel for zoom, so the bar was reachable only by a hold-and-drag trick.
+  The wheel / trackpad over the ROI-name column (left of the plot) scrolls the stack; over the plot it still zooms
+  time. Real-Chrome check `tests/view_stack_scroll_real_chrome.js` (fails on 0.7.2: no bar drawn).
+
 ## 0.7.2 — 2026-11-17
 
 The laser's attenuator ("Im %") beside the Pockels and PMT settings; a file copied mid-recording still opens; TIFF

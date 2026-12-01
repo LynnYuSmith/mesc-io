@@ -807,14 +807,26 @@ def test_a_composite_roi_keeps_its_hole_and_its_second_piece(two_unit_server):
     r = post_bytes(s + "/api/rois/import?unit=MSession_0/MUnit_0", _zip_of(comp))
     assert r["imported"] == 1
     roi = get_json(s + "/api/rois?unit=MSession_0/MUnit_0")["rois"][0]
-    m = viewer_mod._mask_of(roi, 10, 10)
-    want = np.zeros((10, 10), bool)
-    want[1:7, 1:7] = True; want[3:5, 3:5] = False; want[1:3, 8:9] = True
-    assert (m == want).all()
-    from matplotlib.path import Path as MPath                      # the pipeline's reader: nonzero winding
+    assert (viewer_mod._mask_of(roi, 10, 10) == _COMPOSITE_WANT).all()
+
+
+_COMPOSITE_MC = np.array([0, 1, 1, 1, 7, 1, 1, 7, 7, 1, 1, 7, 4,
+                          0, 3, 3, 1, 3, 5, 1, 5, 5, 1, 5, 3, 4,
+                          0, 8, 1, 1, 9, 1, 1, 9, 3, 1, 8, 3, 4], np.float32)
+_COMPOSITE_WANT = np.zeros((10, 10), bool)
+_COMPOSITE_WANT[1:7, 1:7] = True; _COMPOSITE_WANT[3:5, 3:5] = False; _COMPOSITE_WANT[1:3, 8:9] = True
+
+
+def test_the_joined_polygon_fills_the_same_under_nonzero_winding():
+    """The pipeline reads ROIs with matplotlib (nonzero winding); the keyhole polygon must give it the same pixels.
+    matplotlib is the reference here, not a dependency of mesc-io — skipped without it."""
+    MPath = pytest.importorskip("matplotlib.path", reason="matplotlib is the reference here").Path
+    comp = roifile.ImagejRoi(roitype=roifile.ROI_TYPE.RECT, left=1, top=1, right=9, bottom=7,
+                             multi_coordinates=_COMPOSITE_MC, shape_roi_size=len(_COMPOSITE_MC), version=228)
+    pts = viewer_mod.join_rings(comp.coordinates(multi=True))
     yy, xx = np.mgrid[0:10, 0:10]
-    nz = MPath(np.array(roi["points"])).contains_points(np.c_[xx.ravel() + 0.5, yy.ravel() + 0.5]).reshape(10, 10)
-    assert (nz == want).all()
+    nz = MPath(pts).contains_points(np.c_[xx.ravel() + 0.5, yy.ravel() + 0.5]).reshape(10, 10)
+    assert (nz == _COMPOSITE_WANT).all()
 
 
 def test_points_and_lines_are_skipped_with_a_reason_and_an_oval_comes_in(two_unit_server):

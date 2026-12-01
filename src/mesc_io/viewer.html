@@ -313,6 +313,15 @@
   #traceBar { display:flex; align-items:center; gap:8px; padding:5px 12px; font-size:11px }
   #traceBar .grow { flex:1 }
   #traceScroll { flex:1; overflow-y:auto; overflow-x:hidden; min-height:0; position:relative; isolation:isolate }
+  /* a scrollbar that is THERE: macOS overlay bars show only while scrolling, and the trace canvas takes the wheel
+     for zoom, so in Stack the bar could only be reached by a hold-and-drag trick. A styled webkit bar is always
+     drawn and takes its own wheel and drag (1.12.2026) */
+  #traceScroll::-webkit-scrollbar { width:12px }
+  #traceScroll::-webkit-scrollbar-track { background:transparent }
+  #traceScroll::-webkit-scrollbar-thumb { background:rgba(200,200,200,.30); border-radius:6px;
+                                          border:3px solid transparent; background-clip:padding-box }
+  #traceScroll:hover::-webkit-scrollbar-thumb { background-color:rgba(225,225,225,.60) }
+  #traceScroll::-webkit-scrollbar-thumb:active { background-color:rgba(240,240,240,.85) }
   /* the frame cursor lives UNDER the canvas (whose background is clear), so it moves without a
      redraw of the traces and is still drawn beneath them, as it was when it was painted first */
   #trace { display:block; width:100%; position:relative; z-index:1 }
@@ -2083,7 +2092,11 @@ window.addEventListener("mouseup", ev => {
 let pendingTraceClick = 0;
 $("trace").ondblclick = () => { clearTimeout(pendingTraceClick); pendingTraceClick = 0; V.traceZoom = null; V.valueZoom = null; plotTraces(); saveView(); };
 $("trace").onwheel = ev => {
-  if (!TR) return; ev.preventDefault();
+  if (!TR) return;
+  // over the ROI-name column (left of the plot) the wheel / trackpad SCROLLS the stack, it does not zoom: no
+  // preventDefault, so #traceScroll scrolls natively (1.12.2026)
+  if (ev.clientX - $("trace").getBoundingClientRect().left < TL) return;
+  ev.preventDefault();
   const n = TR.traces[0].length, [t0, t1] = V.traceZoom || [0, n - 1], c = traceFrame(ev), f = ev.deltaY < 0 ? 0.8 : 1.25;
   let span = Math.min(n - 1, Math.max(8, (t1 - t0) * f)), a = Math.round(c - (c - t0) * span / (t1 - t0));
   a = Math.max(0, Math.min(n - 1 - span, a));

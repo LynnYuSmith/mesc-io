@@ -67,6 +67,7 @@ check() {  # check <name> <file key> [second file key]
 
 check view            view
 check view_layout     view
+check view_stack_scroll view
 check view_fastpaths  view stack
 check view_zstack     stack
 check view_zstack3d   stack

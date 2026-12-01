@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Viewer, **fix — ROI masks were half a pixel off**: a pixel is now inside an ROI when its CENTRE is
+  (column + 0.5, row + 0.5), as the viewer draws the picture and the ROIs and as ImageJ and the pipeline read the
+  same points. The mask used to test the pixel's corner (column, row), which put every mask half a pixel up and to
+  the left of the outline on screen — on an 8-px disc one or two edge pixels traded places, on a small patch up to
+  ~16 % of its pixels. Traces and CSVs of existing ROIs change slightly; the stored points do not. The hover disc
+  (`/api/trace`) is now centred on the exact click, not on the truncated pixel. `tests/test_viewer_geometry.py`
+  pins the convention.
+
 ## 0.7.2 — 2026-11-17
 
 The laser's attenuator ("Im %") beside the Pockels and PMT settings; a file copied mid-recording still opens; TIFF

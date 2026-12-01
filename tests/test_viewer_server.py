@@ -750,3 +750,86 @@ def test_a_block_stops_at_the_end_of_the_recording_and_is_capped(server):
     assert int(hd["X-Frames"].split(",")[1]) == min(10, viewer_mod.MAX_STREAM_FRAMES)
     with pytest.raises(urllib.error.HTTPError):
         get(server + "/api/frames/MSession_0/MUnit_0/0/10?count=2")
+
+
+# --- ImageJ import: the other half of the export ------------------------------------------
+
+roifile = pytest.importorskip("roifile")
+
+
+def post_bytes(url, body):
+    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/octet-stream"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read())
+
+
+def _zip_of(*rois):
+    import io, zipfile
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        for r in rois:
+            zf.writestr(f"{r.name}.roi", r.tobytes())
+    return out.getvalue()
+
+
+def test_export_then_import_gives_the_same_rois(two_unit_server):
+    s = two_unit_server
+    poly = {"name": "patch", "points": [[1.5, 1.0], [6.0, 1.5], [5.5, 6.0], [1.0, 5.5]]}
+    put_json(s + "/api/rois", {"unit": "MSession_0/MUnit_0", "rois": [SPOT, poly]})
+    body, _ = get(s + "/api/export/rois.zip?unit=MSession_0/MUnit_0")
+    r = post_bytes(s + "/api/rois/import?unit=MSession_0/MUnit_1", body)
+    assert r["imported"] == 2 and r["skipped"] == [] and r["total"] == 2
+    got = get_json(s + "/api/rois?unit=MSession_0/MUnit_1")["rois"]
+    assert [g["name"] for g in got] == ["roi1", "patch"]
+    for a, b in zip(got, [SPOT, poly]):
+        assert np.allclose(a["points"], b["points"], atol=1e-4)
+
+
+def test_import_adds_and_never_overwrites_a_name(two_unit_server):
+    s = two_unit_server
+    put_json(s + "/api/rois", {"unit": "MSession_0/MUnit_0", "rois": [SPOT]})
+    one = roifile.ImagejRoi.frompoints(np.array(SPOT["points"], np.float32)); one.name = "roi1"
+    r = post_bytes(s + "/api/rois/import?unit=MSession_0/MUnit_0", one.tobytes())   # a bare .roi, not a zip
+    assert r["imported"] == 1 and r["total"] == 2
+    assert [g["name"] for g in get_json(s + "/api/rois?unit=MSession_0/MUnit_0")["rois"]] == ["roi1", "roi1_2"]
+
+
+def test_a_composite_roi_keeps_its_hole_and_its_second_piece(two_unit_server):
+    """A patch of neuropil with a soma cut out, plus a separate piece — as Fiji writes it."""
+    s = two_unit_server
+    mc = np.array([0, 1, 1, 1, 7, 1, 1, 7, 7, 1, 1, 7, 4,           # outer square
+                   0, 3, 3, 1, 3, 5, 1, 5, 5, 1, 5, 3, 4,           # hole (the soma)
+                   0, 8, 1, 1, 9, 1, 1, 9, 3, 1, 8, 3, 4],          # second piece
+                  np.float32)
+    comp = roifile.ImagejRoi(roitype=roifile.ROI_TYPE.RECT, left=1, top=1, right=9, bottom=7,
+                             multi_coordinates=mc, shape_roi_size=len(mc), version=228)
+    comp.name = "site"
+    r = post_bytes(s + "/api/rois/import?unit=MSession_0/MUnit_0", _zip_of(comp))
+    assert r["imported"] == 1
+    roi = get_json(s + "/api/rois?unit=MSession_0/MUnit_0")["rois"][0]
+    m = viewer_mod._mask_of(roi, 10, 10)
+    want = np.zeros((10, 10), bool)
+    want[1:7, 1:7] = True; want[3:5, 3:5] = False; want[1:3, 8:9] = True
+    assert (m == want).all()
+    from matplotlib.path import Path as MPath                      # the pipeline's reader: nonzero winding
+    yy, xx = np.mgrid[0:10, 0:10]
+    nz = MPath(np.array(roi["points"])).contains_points(np.c_[xx.ravel() + 0.5, yy.ravel() + 0.5]).reshape(10, 10)
+    assert (nz == want).all()
+
+
+def test_points_and_lines_are_skipped_with_a_reason_and_an_oval_comes_in(two_unit_server):
+    s = two_unit_server
+    pt = roifile.ImagejRoi(roitype=roifile.ROI_TYPE.POINT, left=2, top=2, right=3, bottom=3, version=228,
+                           integer_coordinates=np.array([[0, 0]], np.int32), n_coordinates=1); pt.name = "dot"
+    ov = roifile.ImagejRoi(roitype=roifile.ROI_TYPE.OVAL, left=2, top=2, right=8, bottom=6, version=228); ov.name = "oval"
+    r = post_bytes(s + "/api/rois/import?unit=MSession_0/MUnit_0", _zip_of(pt, ov))
+    assert r["imported"] == 1 and r["skipped"] == [{"name": "dot", "why": "point, not an area"}]
+    roi = get_json(s + "/api/rois?unit=MSession_0/MUnit_0")["rois"][0]
+    assert roi["name"] == "oval" and viewer_mod._mask_of(roi, 10, 10)[4, 5]
+
+
+def test_a_file_that_is_not_a_roi_is_refused_and_nothing_is_saved(two_unit_server):
+    s = two_unit_server
+    with pytest.raises(urllib.error.HTTPError):
+        post_bytes(s + "/api/rois/import?unit=MSession_0/MUnit_0", b"not a roi at all")
+    assert get_json(s + "/api/rois?unit=MSession_0/MUnit_0")["rois"] == []

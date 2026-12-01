@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Viewer, **fix — ROI masks were half a pixel off**: a pixel is now inside an ROI when its CENTRE is
+  (column + 0.5, row + 0.5), as the viewer draws the picture and the ROIs and as ImageJ and the pipeline read the
+  same points. The mask used to test the pixel's corner (column, row), which put every mask half a pixel up and to
+  the left of the outline on screen — on an 8-px disc one or two edge pixels traded places, on a small patch up to
+  ~16 % of its pixels. Traces and CSVs of existing ROIs change slightly; the stored points do not. The hover disc
+  (`/api/trace`) is now centred on the exact click, not on the truncated pixel. `tests/test_viewer_geometry.py`
+  pins the convention.
+- Viewer: **Import ROIs** (in the ROIs menu, beside Export) — an ImageJ set (`.zip`) or a single `.roi` is ADDED to
+  the unit's ROIs; a name already there gets a suffix (`roi1_2`), so nothing drawn is overwritten. Server route
+  `POST /api/rois/import?unit=` with the file's bytes; `rois_from_imagej(bytes)` in `mesc_io.viewer`. Polygons,
+  freehand, traced, rectangles and ovals come in as polygons; points and lines are skipped with the reason. A
+  composite ROI (pieces, holes — a patch of neuropil with a soma cut out) becomes ONE polygon joined by zero-width
+  slits, so this viewer (even-odd) and matplotlib / the pipeline (nonzero winding) fill the same pixels; Fiji's own
+  readers would otherwise keep only the largest ring. Export → import is the identity (coordinates as stored).
+
 ## 0.7.2 — 2026-11-17
 
 The laser's attenuator ("Im %") beside the Pockels and PMT settings; a file copied mid-recording still opens; TIFF

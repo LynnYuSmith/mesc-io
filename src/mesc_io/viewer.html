@@ -496,7 +496,7 @@
     </details>
 
     <h2 class="roih">ROIs <span id="roiCount" class="faint"></span> <span id="roiUnit" class="faint" style="font-weight:400;text-transform:none;letter-spacing:0"></span>
-      <span class="h2r"><span id="saveState" class="faint" title="the view and the ROIs save themselves">saved</span><select id="copyFrom" style="font-size:11px;padding:1px 4px;display:none"></select><details class="dd"><summary title="clear them all, or take the set away">ROIs</summary><div class="dd-body right"><div class="ddrow"><button id="clearAll" title="remove every ROI (asks first)">Clear all</button><button id="dlZip" title="the ROI set as an ImageJ zip — Fiji opens it, the pipeline reads it">Export ROIs</button><a id="dlJson" href="#" title="the ROI set as stored">json</a></div></div></details></span></h2>
+      <span class="h2r"><span id="saveState" class="faint" title="the view and the ROIs save themselves">saved</span><select id="copyFrom" style="font-size:11px;padding:1px 4px;display:none"></select><details class="dd"><summary title="clear them all, or take the set away">ROIs</summary><div class="dd-body right"><div class="ddrow"><button id="clearAll" title="remove every ROI (asks first)">Clear all</button><button id="importRois" title="add ROIs from an ImageJ set (.zip) or a .roi file — drawn in Fiji or written by the pipeline">Import ROIs</button><input id="importFile" type="file" accept=".zip,.roi" multiple style="display:none"><button id="dlZip" title="the ROI set as an ImageJ zip — Fiji opens it, the pipeline reads it">Export ROIs</button><a id="dlJson" href="#" title="the ROI set as stored">json</a></div></div></details></span></h2>
     <input id="roiFilter" placeholder="filter by name" type="text">
     <div id="roiList"></div>
   </aside>
@@ -1687,6 +1687,23 @@ function applySize() {
 ["spotR", "rectW", "rectH"].forEach(id => { $(id).onchange = applySize; $(id).onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") { applySize(); $(id).blur(); } }; });
 $("dlCsv").onclick = e => { e.preventDefault(); if (unit) location.href = `${API.base}/api/export/traces/${unit.path}/${V.ch}.csv`; };
 $("dlZip").onclick = e => { e.preventDefault(); if (!ROIS.length) { badge("no ROIs to export", true); setTimeout(() => badge("saved"), 1500); return; } location.href = `${API.base}/api/export/rois.zip?unit=${encodeURIComponent(unit.path)}`; };
+$("importRois").onclick = e => { e.preventDefault(); if (unit) $("importFile").click(); };
+$("importFile").onchange = async () => {
+  const files = [...$("importFile").files]; $("importFile").value = "";
+  if (!files.length || !unit) return;
+  let n = 0; const skipped = [], failed = [];
+  for (const f of files) {
+    try {
+      const r = await API.importRois(unit.path, await f.arrayBuffer()), d = await r.json();
+      if (!r.ok) { failed.push(`${f.name}: ${d.error || r.status}`); continue; }
+      n += d.imported; skipped.push(...(d.skipped || []).map(s => `${s.name} (${s.why})`));
+    } catch (err) { failed.push(`${f.name}: ${err}`); }
+  }
+  V.sel = -1; TR = null; await loadRois(); plotTraces(); saveView();
+  badge(failed.length ? `import failed: ${failed.join("; ")}` : `imported ${n} ROI${n === 1 ? "" : "s"}` +
+        (skipped.length ? ` · skipped ${skipped.length}: ${skipped.slice(0, 3).join(", ")}${skipped.length > 3 ? " …" : ""}` : ""), !!failed.length);
+  setTimeout(() => badge("saved"), 4000);
+};
 $("clearAll").onclick = () => {
   if (!ROIS.length) return;
   if (!confirm(`Remove all ${ROIS.length} ROIs of ${unit.name}? Export first if you want to keep them.`)) return;
